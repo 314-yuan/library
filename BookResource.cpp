@@ -56,15 +56,17 @@ ostream& operator<<(ostream& os, const BookResource& b) {
     return os;
 }
 
-// 实验六：从输入流读出一行，按 "," 拆字段（顺带 trim），
-// 再交给 createFromCSV 工厂创建对应派生类对象。
+// 实验六：从输入流读取并解析 CSV 记录，再由工厂创建对应派生类对象。
 BookResource* BookResource::readFrom(istream& is) {
     string line;
-    if (!getline(is, line)) return nullptr; // 读到文件尾或出错
-    if (line.empty()) return nullptr;       // 跳过空行
-    vector<string> f = split(line, ',');
-    for (auto& s : f) s = trim(s);          // 去掉字段首尾空白
-    return createFromCSV(f);
+    while (getline(is, line)) {
+        if (trim(line).empty()) continue; // 空行不表示文件结束
+        vector<string> f;
+        if (!parseCSVLine(line, f)) continue; // 格式错误行跳过，继续读后续记录
+        BookResource* resource = createFromCSV(f);
+        if (resource) return resource;
+    }
+    return nullptr; // 只有真正到达文件尾才结束
 }
 
 // ==================== 派生类 GeneralBook ====================
@@ -95,9 +97,7 @@ vector<string> GeneralBook::toCSV() const {
 // 实验六：把一般图书的字段用 << 依次写入流，字段间用逗号分隔。
 // 类型标记 "book" 写在最前，加载时据此工厂创建对象。
 void GeneralBook::writeTo(ostream& os) const {
-    os << "book" << "," << id << "," << title << "," << publisher << ","
-       << total << "," << available << "," << author << "," << isbn << ","
-       << category << "\n";
+    writeCSVRow(os, toCSV());
 }
 
 // ==================== 派生类 Magazine ====================
@@ -127,8 +127,7 @@ vector<string> Magazine::toCSV() const {
 
 // 实验六：杂志的字段与一般图书不同（期号、ISSN），写出的列也不同。
 void Magazine::writeTo(ostream& os) const {
-    os << "magazine" << "," << id << "," << title << "," << publisher << ","
-       << total << "," << available << "," << issue << "," << issn << "\n";
+    writeCSVRow(os, toCSV());
 }
 
 // ==================== 派生类 EResource ====================
@@ -162,6 +161,5 @@ vector<string> EResource::toCSV() const {
 // 实验六：电子资源无副本数量，total/available 用 0 占位，
 // 写出的字段是格式与下载地址。
 void EResource::writeTo(ostream& os) const {
-    os << "eresource" << "," << id << "," << title << "," << publisher << ","
-       << "0,0," << format << "," << url << "\n";
+    writeCSVRow(os, toCSV());
 }

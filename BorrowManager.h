@@ -63,6 +63,10 @@ public:
     void load();       // 从 CSV 加载
     void save() const; // 写回 CSV
 
+    // 统计指定用户或资源当前未归还的借阅记录数，供加载后重建状态使用。
+    int unreturnedCountForUser(const std::string& username) const;
+    int unreturnedCountForBook(int bookId) const;
+
     // 借书：成功返回 true；失败（超上限/无可借/重复借）打印原因返回 false。
     // 内部会更新资源可借数量、读者已借数量，并保存 records.csv。
     bool borrow(Reader* reader, BookResource* resource);

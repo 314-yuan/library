@@ -58,6 +58,22 @@ void BorrowManager::save() const {
     writeCSV(path, rows);
 }
 
+int BorrowManager::unreturnedCountForUser(const string& username) const {
+    int count = 0;
+    for (const auto& r : records) {
+        if (!r.isReturned() && r.getUsername() == username) ++count;
+    }
+    return count;
+}
+
+int BorrowManager::unreturnedCountForBook(int bookId) const {
+    int count = 0;
+    for (const auto& r : records) {
+        if (!r.isReturned() && r.getBookId() == bookId) ++count;
+    }
+    return count;
+}
+
 BorrowRecord* BorrowManager::findUnreturned(const string& username, int bookId) {
     // findValue 在值容器 vector<BorrowRecord> 中查找第一条未归还记录
     return findValue(records, [&](BorrowRecord& r) {

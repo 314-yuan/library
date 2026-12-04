@@ -5,12 +5,66 @@
 
 #include "BookManager.h"
 #include "FileUtil.h"
+#include "BorrowManager.h"
 #include "TemplateUtil.h" // 实验五：通用模板函数 findPtr / forEach
 #include <iostream>
 #include <iomanip>
 #include <fstream>        // 实验六：ifstream / ofstream 文件流
 
 using namespace std;
+
+namespace {
+bool parseStrictInt(const string& text, int& value) {
+    string s = trim(text);
+    if (s.empty()) return false;
+    try {
+        size_t used = 0;
+        value = stoi(s, &used);
+        return used == s.size();
+    } catch (...) {
+        return false;
+    }
+}
+
+bool isValidISBN(const string& isbn) {
+    string compact;
+    for (char ch : isbn) {
+        if (ch == '-' || ch == ' ') continue;
+        compact += ch;
+    }
+
+    if (compact.size() == 10) {
+        int sum = 0;
+        for (size_t i = 0; i < 10; ++i) {
+            int digit;
+            if (i == 9 && (compact[i] == 'X' || compact[i] == 'x')) {
+                digit = 10;
+            } else if (compact[i] >= '0' && compact[i] <= '9') {
+                digit = compact[i] - '0';
+            } else {
+                return false;
+            }
+            sum += static_cast<int>(10 - i) * digit;
+        }
+        return sum % 11 == 0;
+    }
+
+    if (compact.size() == 13) {
+        int sum = 0;
+        for (size_t i = 0; i < 13; ++i) {
+            if (compact[i] < '0' || compact[i] > '9') return false;
+            int digit = compact[i] - '0';
+            sum += digit * (i % 2 == 0 ? 1 : 3);
+        }
+        return sum % 10 == 0;
+    }
+    return false;
+}
+
+bool isValidTextField(const string& value) {
+    return !trim(value).empty() && value.find_first_of(",\r\n") == string::npos;
+}
+}
 
 BookManager::BookManager(const string& filePath) : path(filePath) {}
 
@@ -41,6 +95,14 @@ void BookManager::save() const {
     }
     for (const auto& b : books) {
         out << *b;
+    }
+}
+
+void BookManager::reconcileAvailability(const BorrowManager& records) {
+    for (auto book : books) {
+        if (dynamic_cast<EResource*>(book) != nullptr) continue;
+        int available = book->getTotal() - records.unreturnedCountForBook(book->getId());
+        book->setAvailable(available > 0 ? available : 0);
     }
 }
 
@@ -105,23 +167,47 @@ void BookManager::addBook() {
     int id = getNextId();
     string title = readLine("题名: ");
     string publisher = readLine("出版社/来源: ");
+    if (!isValidTextField(title) || !isValidTextField(publisher)) {
+        cout << "新增失败：题名和出版社/来源不能为空，且不能包含逗号。\n";
+        return;
+    }
 
     BookResource* r = nullptr;
     if (type == 1) {
         int total = readInt("总数量: "); // 纸质资源才需要副本数量
+        if (total <= 0) {
+            cout << "新增失败：总数量必须大于 0。\n";
+            return;
+        }
         string author = readLine("作者: ");
         string isbn = readLine("ISBN: ");
         string category = readLine("分类: ");
+        if (!isValidTextField(author) || !isValidTextField(category) || !isValidISBN(isbn)) {
+            cout << "新增失败：作者、分类不能为空且不能包含逗号，ISBN 校验未通过。\n";
+            return;
+        }
         r = new GeneralBook(id, title, publisher, total, total, author, isbn, category);
     } else if (type == 2) {
         int total = readInt("总数量: ");
+        if (total <= 0) {
+            cout << "新增失败：总数量必须大于 0。\n";
+            return;
+        }
         string issue = readLine("期号: ");
         string issn = readLine("ISSN: ");
+        if (!isValidTextField(issue) || !isValidTextField(issn)) {
+            cout << "新增失败：期号和 ISSN 不能为空，且不能包含逗号。\n";
+            return;
+        }
         r = new Magazine(id, title, publisher, total, total, issue, issn);
     } else {
         // 电子资源无副本数量，不询问总数量，直接询问专属字段
         string format = readLine("文件格式(PDF/EPUB等): ");
         string url = readLine("下载地址/数据库: ");
+        if (!isValidTextField(format) || !isValidTextField(url)) {
+            cout << "新增失败：文件格式和下载地址/数据库不能为空，且不能包含逗号。\n";
+            return;
+        }
         r = new EResource(id, title, publisher, format, url);
     }
     // 新增时纸质资源都可借，故可借数量 = 总数量（电子资源无此概念）
@@ -136,9 +222,13 @@ void BookManager::addBook(BookResource* b) {
 }
 
 // 删除指定编号的资源
-void BookManager::deleteBook(int id) {
+void BookManager::deleteBook(int id, const BorrowManager& records) {
     for (auto it = books.begin(); it != books.end(); ++it) {
         if ((*it)->getId() == id) {
+            if (records.unreturnedCountForBook(id) > 0) {
+                cout << "删除失败：该资源仍有未归还记录。\n";
+                return;
+            }
             delete *it;       // 先释放堆上的对象
             books.erase(it);  // 再从容器移除
             cout << "删除成功。\n";
@@ -158,41 +248,77 @@ void BookManager::updateBook(int id) {
 
     cout << "\n---------- 修改资源（直接回车表示不修改）----------\n";
     string t = readLine("新题名(" + b->getTitle() + "): ");
-    if (!t.empty()) b->setTitle(t);
-
     string p = readLine("新出版社/来源(" + b->getPublisher() + "): ");
-    if (!p.empty()) b->setPublisher(p);
+    if (t.empty()) t = b->getTitle();
+    if (p.empty()) p = b->getPublisher();
 
-    // 电子资源无副本数量，跳过“总数量”修改；只有纸质资源才处理
+    int newTotal = b->getTotal();
+    int outstanding = b->getTotal() - b->getAvailable();
     if (dynamic_cast<EResource*>(b) == nullptr) {
         string totalStr = readLine("新总数量(" + to_string(b->getTotal()) + "): ");
-        if (!totalStr.empty()) {
-            int newTotal = toInt(totalStr, b->getTotal());
-            int diff = newTotal - b->getTotal();
-            b->setTotal(newTotal);
-            b->setAvailable(b->getAvailable() + diff); // 可借数量随总数量同步调整
-            if (b->getAvailable() < 0) b->setAvailable(0);
+        if (!totalStr.empty() && !parseStrictInt(totalStr, newTotal)) {
+            cout << "修改失败：总数量必须是整数。\n";
+            return;
+        }
+        if (newTotal <= 0 || newTotal < outstanding) {
+            cout << "修改失败：总数量必须大于 0，且不能小于当前已借数量("
+                 << outstanding << ")。\n";
+            return;
         }
     }
 
-    // 不同类型有不同的专属字段，用 dynamic_cast 判断实际类型后分别处理
-    if (GeneralBook* g = dynamic_cast<GeneralBook*>(b)) {
-        string a = readLine("新作者(" + g->getAuthor() + "): ");
-        if (!a.empty()) g->setAuthor(a);
-        string i = readLine("新ISBN(" + g->getIsbn() + "): ");
-        if (!i.empty()) g->setIsbn(i);
-        string c = readLine("新分类(" + g->getCategory() + "): ");
-        if (!c.empty()) g->setCategory(c);
-    } else if (Magazine* m = dynamic_cast<Magazine*>(b)) {
-        string issue = readLine("新期号(" + m->getIssue() + "): ");
-        if (!issue.empty()) m->setIssue(issue);
-        string issn = readLine("新ISSN(" + m->getIssn() + "): ");
-        if (!issn.empty()) m->setIssn(issn);
-    } else if (EResource* e = dynamic_cast<EResource*>(b)) {
-        string format = readLine("新格式(" + e->getFormat() + "): ");
-        if (!format.empty()) e->setFormat(format);
-        string url = readLine("新下载地址(" + e->getUrl() + "): ");
-        if (!url.empty()) e->setUrl(url);
+    string author, isbn, category, issue, issn, format, url;
+    GeneralBook* general = dynamic_cast<GeneralBook*>(b);
+    Magazine* magazine = dynamic_cast<Magazine*>(b);
+    EResource* electronic = dynamic_cast<EResource*>(b);
+    if (general) {
+        author = readLine("新作者(" + general->getAuthor() + "): ");
+        isbn = readLine("新ISBN(" + general->getIsbn() + "): ");
+        category = readLine("新分类(" + general->getCategory() + "): ");
+        if (author.empty()) author = general->getAuthor();
+        bool isbnChanged = !isbn.empty();
+        if (!isbnChanged) isbn = general->getIsbn();
+        if (category.empty()) category = general->getCategory();
+        if (isbnChanged && !isValidISBN(isbn)) {
+            cout << "修改失败：ISBN 校验未通过。\n";
+            return;
+        }
+    } else if (magazine) {
+        issue = readLine("新期号(" + magazine->getIssue() + "): ");
+        issn = readLine("新ISSN(" + magazine->getIssn() + "): ");
+        if (issue.empty()) issue = magazine->getIssue();
+        if (issn.empty()) issn = magazine->getIssn();
+    } else if (electronic) {
+        format = readLine("新格式(" + electronic->getFormat() + "): ");
+        url = readLine("新下载地址(" + electronic->getUrl() + "): ");
+        if (format.empty()) format = electronic->getFormat();
+        if (url.empty()) url = electronic->getUrl();
+    }
+
+    if (!isValidTextField(t) || !isValidTextField(p) ||
+        (general && (!isValidTextField(author) || !isValidTextField(category))) ||
+        (magazine && (!isValidTextField(issue) || !isValidTextField(issn))) ||
+        (electronic && (!isValidTextField(format) || !isValidTextField(url)))) {
+        cout << "修改失败：文本字段不能为空，且不能包含逗号。\n";
+        return;
+    }
+
+    b->setTitle(t);
+    b->setPublisher(p);
+    if (!electronic) {
+        b->setTotal(newTotal);
+        b->setAvailable(newTotal - outstanding);
+    }
+    if (general) {
+        general->setAuthor(author);
+        general->setIsbn(isbn);
+        general->setCategory(category);
+    } else if (magazine) {
+        magazine->setIssue(issue);
+        magazine->setIssn(issn);
+    } else if (electronic) {
+        electronic->setFormat(format);
+        electronic->setUrl(url);
     }
     cout << "修改成功。\n";
 }

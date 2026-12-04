@@ -29,6 +29,77 @@ vector<string> split(const string& s, char delim) {
     return result;
 }
 
+bool parseCSVLine(const string& line, vector<string>& fields) {
+    fields.clear();
+    size_t i = 0;
+    if (line.size() >= 3 &&
+        static_cast<unsigned char>(line[0]) == 0xEF &&
+        static_cast<unsigned char>(line[1]) == 0xBB &&
+        static_cast<unsigned char>(line[2]) == 0xBF) {
+        i = 3;
+    }
+
+    while (true) {
+        while (i < line.size() && (line[i] == ' ' || line[i] == '\t')) ++i;
+        string field;
+        if (i < line.size() && line[i] == '"') {
+            ++i;
+            bool closed = false;
+            while (i < line.size()) {
+                if (line[i] == '"') {
+                    if (i + 1 < line.size() && line[i + 1] == '"') {
+                        field += '"';
+                        i += 2;
+                    } else {
+                        ++i;
+                        closed = true;
+                        break;
+                    }
+                } else {
+                    field += line[i++];
+                }
+            }
+            if (!closed) return false;
+            while (i < line.size() && (line[i] == ' ' || line[i] == '\t')) ++i;
+            if (i < line.size() && line[i] != ',') return false;
+        } else {
+            size_t start = i;
+            while (i < line.size() && line[i] != ',') {
+                if (line[i] == '"') return false;
+                ++i;
+            }
+            field = trim(line.substr(start, i - start));
+        }
+
+        fields.push_back(field);
+        if (i == line.size()) return true;
+        ++i; // comma
+        if (i == line.size()) {
+            fields.push_back("");
+            return true;
+        }
+    }
+}
+
+void writeCSVRow(ostream& out, const vector<string>& fields) {
+    for (size_t i = 0; i < fields.size(); ++i) {
+        if (i > 0) out << ',';
+        const string& field = fields[i];
+        bool quote = field.find_first_of(",\"\r\n") != string::npos;
+        if (!quote) {
+            out << field;
+            continue;
+        }
+        out << '"';
+        for (char ch : field) {
+            if (ch == '"') out << '"';
+            out << ch;
+        }
+        out << '"';
+    }
+    out << '\n';
+}
+
 string trim(const string& s) {
     size_t first = s.find_first_not_of(" \t\r\n");
     if (first == string::npos) return ""; // 全是空白字符
@@ -41,10 +112,16 @@ vector<vector<string>> readCSV(const string& path) {
     ifstream in(path);
     if (!in) return rows; // 文件不存在，返回空表
     string line;
+    size_t lineNumber = 0;
     while (getline(in, line)) {
-        if (line.empty()) continue; // 跳过空行
-        vector<string> fields = split(line, ',');
-        for (auto& f : fields) f = trim(f); // 去掉每个字段首尾空白
+        ++lineNumber;
+        if (trim(line).empty()) continue; // 跳过空行
+        vector<string> fields;
+        if (!parseCSVLine(line, fields)) {
+            cerr << "警告：CSV 文件 " << path << " 第 " << lineNumber
+                 << " 行格式错误，已跳过。\n";
+            continue;
+        }
         rows.push_back(fields);
     }
     return rows;
@@ -56,13 +133,7 @@ void writeCSV(const string& path, const vector<vector<string>>& rows) {
         cerr << "错误：无法写入文件 " << path << endl;
         return;
     }
-    for (const auto& row : rows) {
-        for (size_t i = 0; i < row.size(); ++i) {
-            if (i > 0) out << ",";
-            out << row[i];
-        }
-        out << "\n";
-    }
+    for (const auto& row : rows) writeCSVRow(out, row);
 }
 
 // ==================== 类型转换 ====================

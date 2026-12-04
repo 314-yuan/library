@@ -12,6 +12,24 @@
 
 using namespace std;
 
+namespace {
+bool isValidInputField(const string& value) {
+    return !trim(value).empty() && value.find_first_of(",\r\n") == string::npos;
+}
+
+bool parsePositiveInt(const string& text, int& value) {
+    string s = trim(text);
+    if (s.empty()) return false;
+    try {
+        size_t used = 0;
+        value = stoi(s, &used);
+        return used == s.size() && value > 0;
+    } catch (...) {
+        return false;
+    }
+}
+}
+
 // 数据目录（所有 CSV 文件都放在该目录下，由 Library 统一管理）
 const string DATA_DIR = "data";
 
@@ -19,16 +37,16 @@ const string DATA_DIR = "data";
 int showLoginMenu() {
     cout << "\n========== 图书馆借阅管理系统 ==========\n";
     cout << "  1. 管理员登录\n";
-    cout << "  2. 读者登录\n";
-    cout << "  3. 读者注册\n";
+    cout << "  2. 学生/教师登录\n";
+    cout << "  3. 学生注册\n";
     cout << "  0. 退出系统\n";
     cout << "========================================\n";
     return readInt("请选择操作: ");
 }
 
-// 读者注册
-void registerReader(UserManager& um) {
-    cout << "\n---------- 读者注册 ----------\n";
+// 学生注册
+void registerStudent(UserManager& um) {
+    cout << "\n---------- 学生注册 ----------\n";
     string u = readLine("用户名(学号): ");
     if (um.usernameExists(u)) {
         cout << "注册失败：该用户名已存在。\n";
@@ -36,14 +54,21 @@ void registerReader(UserManager& um) {
     }
     string p = readLine("密码: ");
     string name = readLine("姓名: ");
-    string gender = readLine("性别(男/女): ");
-    string phone = readLine("联系电话: ");
-    um.addReader(Reader(u, p, name, gender, phone, 5)); // 默认可借上限 5 本
-    cout << "注册成功！\n";
+    string department = readLine("院系: ");
+    if (!isValidInputField(u) || !isValidInputField(p) ||
+        !isValidInputField(name) || !isValidInputField(department)) {
+        cout << "注册失败：必填字段不能为空或包含逗号。\n";
+        return;
+    }
+    if (um.addStudent(Student(u, p, name, department, 5))) {
+        cout << "注册成功！\n";
+    } else {
+        cout << "注册失败：账号已存在或信息不合法。\n";
+    }
 }
 
 // ==================== 管理员：图书管理子菜单 ====================
-void adminBookMenu(BookManager& bm) {
+void adminBookMenu(BookManager& bm, BorrowManager& brm) {
     while (true) {
         cout << "\n---------- 图书管理 ----------\n";
         cout << "  1. 新增资源   2. 删除资源   3. 修改资源\n";
@@ -52,13 +77,119 @@ void adminBookMenu(BookManager& bm) {
         if (c == 1) {
             bm.addBook();
         } else if (c == 2) {
-            bm.deleteBook(readInt("请输入要删除的资源编号: "));
+            bm.deleteBook(readInt("请输入要删除的资源编号: "), brm);
         } else if (c == 3) {
             bm.updateBook(readInt("请输入要修改的资源编号: "));
         } else if (c == 4) {
             bm.searchBooks(readLine("请输入搜索关键字: "));
         } else if (c == 5) {
             bm.listBooks();
+        } else if (c == 0) {
+            break;
+        } else {
+            cout << "无效选择，请重新输入。\n";
+        }
+    }
+}
+
+void adminReaderMenu(UserManager& um, BorrowManager& brm) {
+    while (true) {
+        cout << "\n---------- 借阅人管理 ----------\n";
+        cout << "  1. 列出学生   2. 新增学生\n";
+        cout << "  3. 修改学生   4. 删除学生\n";
+        cout << "  5. 列出教师   6. 新增教师\n";
+        cout << "  7. 修改教师   8. 删除教师   0. 返回\n";
+        int c = readInt("请选择: ");
+        if (c == 1) {
+            um.listStudents();
+        } else if (c == 2) {
+            string username = readLine("用户名(学号): ");
+            string password = readLine("密码: ");
+            string name = readLine("姓名: ");
+            string department = readLine("院系: ");
+            if (!isValidInputField(username) || !isValidInputField(password) ||
+                !isValidInputField(name) || !isValidInputField(department)) {
+                cout << "新增失败：必填字段不能为空或包含逗号。\n";
+            } else if (um.usernameExists(username)) {
+                cout << "新增失败：该用户名已存在。\n";
+            } else if (um.addStudent(Student(username, password, name, department, 5))) {
+                cout << "新增学生成功。\n";
+            } else {
+                cout << "新增失败：学生信息不合法。\n";
+            }
+        } else if (c == 3) {
+            string username = readLine("请输入要修改的学生学号: ");
+            Student* student = um.findStudent(username);
+            if (!student) {
+                cout << "修改失败：未找到该学生。\n";
+                continue;
+            }
+            string name = readLine("姓名(" + student->getName() + "): ");
+            string department = readLine("院系(" + student->getDepartment() + "): ");
+            string limitText = readLine("可借上限(" + to_string(student->getBorrowLimit()) + "): ");
+            if (name.empty()) name = student->getName();
+            if (department.empty()) department = student->getDepartment();
+            int limit = student->getBorrowLimit();
+            if (!limitText.empty() && !parsePositiveInt(limitText, limit)) limit = -1;
+            if (um.updateStudent(username, name, department, limit)) {
+                cout << "修改学生成功。\n";
+            } else {
+                cout << "修改失败：请检查院系、可借上限及当前借阅数量。\n";
+            }
+        } else if (c == 4) {
+            string username = readLine("请输入要删除的读者用户名: ");
+            if (brm.unreturnedCountForUser(username) > 0) {
+                cout << "删除失败：该学生仍有未归还资源。\n";
+            } else if (um.deleteStudent(username, brm)) {
+                cout << "删除学生成功。\n";
+            } else {
+                cout << "删除失败：未找到该学生。\n";
+            }
+        } else if (c == 5) {
+            um.listTeachers();
+        } else if (c == 6) {
+            string username = readLine("工号: ");
+            string password = readLine("密码: ");
+            string name = readLine("姓名: ");
+            string department = readLine("院系: ");
+            if (!isValidInputField(username) || !isValidInputField(password) ||
+                !isValidInputField(name) || !isValidInputField(department)) {
+                cout << "新增失败：必填字段不能为空或包含逗号。\n";
+            } else if (um.usernameExists(username)) {
+                cout << "新增失败：该账号已存在。\n";
+            } else if (um.addTeacher(Teacher(username, password, name, department, 10))) {
+                cout << "新增教师成功。\n";
+            } else {
+                cout << "新增失败：教师信息不合法。\n";
+            }
+        } else if (c == 7) {
+            string username = readLine("请输入要修改的教师工号: ");
+            Teacher* teacher = um.findTeacher(username);
+            if (!teacher) {
+                cout << "修改失败：未找到该教师。\n";
+                continue;
+            }
+            string name = readLine("姓名(" + teacher->getName() + "): ");
+            string department = readLine("院系(" + teacher->getDepartment() + "): ");
+            string limitText = readLine("可借上限(" + to_string(teacher->getBorrowLimit()) + "): ");
+            if (name.empty()) name = teacher->getName();
+            if (department.empty()) department = teacher->getDepartment();
+            int limit = teacher->getBorrowLimit();
+            if (!limitText.empty() && !parsePositiveInt(limitText, limit)) limit = -1;
+            if (um.updateTeacher(username, name, department, limit)) {
+                cout << "修改教师成功。\n";
+            } else {
+                cout << "修改失败：请检查院系、可借上限及当前借阅数量。\n";
+            }
+        } else if (c == 8) {
+            string username = readLine("请输入要删除的教师工号: ");
+            if (brm.unreturnedCountForUser(username) > 0) {
+                cout << "删除失败：该教师仍有未归还资源。\n";
+            } else if (um.deleteTeacher(username, brm)) {
+                cout << "删除教师成功。\n";
+            } else {
+                cout << "删除失败：未找到该教师。\n";
+            }
         } else if (c == 0) {
             break;
         } else {
@@ -81,10 +212,9 @@ void runUserLoop(User* user, Library& lib) {
             user->showMenu(); // 多态：显示管理员菜单
             int c = readInt("请选择: ");
             if (c == 1) {
-                adminBookMenu(bm); // 图书资源管理（支持三种资源类型）
+                adminBookMenu(bm, brm); // 图书资源管理（支持三种资源类型）
             } else if (c == 2) {
-                um.listAllUsers(); // 读者管理：先展示用户列表
-                cout << "（读者增删改功能将在后续实验实现）\n";
+                adminReaderMenu(um, brm);
             } else if (c == 3) {
                 brm.listAllRecords(); // 借阅记录查询
             } else if (c == 4) {
@@ -96,7 +226,7 @@ void runUserLoop(User* user, Library& lib) {
             }
         }
     } else if (dynamic_cast<Reader*>(user) != nullptr) {
-        // ===== 读者功能 =====
+        // ===== 学生/教师借阅功能：两者共享 Reader 的借阅接口 =====
         Reader* reader = dynamic_cast<Reader*>(user);
         while (true) {
             user->showMenu(); // 多态：显示读者菜单
@@ -164,17 +294,19 @@ int main() {
             }
         } else if (choice == 2) {
             // ---------- 读者登录 ----------
-            string u = readLine("用户名(学号): ");
+            string u = readLine("用户名(学号/工号): ");
             string p = readLine("密码: ");
             User* user = um.login(u, p);
-            if (user != nullptr && user->getRole() == "读者") {
-                cout << "欢迎您，" << user->getName() << "（读者）！\n";
+            if (user != nullptr &&
+                (user->getRole() == "学生" || user->getRole() == "教师")) {
+                cout << "欢迎您，" << user->getName() << "（"
+                     << user->getRole() << "）！\n";
                 runUserLoop(user, lib);
             } else {
                 cout << "登录失败：用户名或密码错误，或非读者账号。\n";
             }
         } else if (choice == 3) {
-            registerReader(um);
+            registerStudent(um);
         } else if (choice == 0) {
             cout << "感谢使用，再见！\n";
             break;

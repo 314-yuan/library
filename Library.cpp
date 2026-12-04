@@ -32,8 +32,9 @@ void Library::initDefaultData() {
     if (!fileExists(dataDir + "/users.csv")) {
         UserManager tmp(dataDir + "/users.csv");
         tmp.addAdmin(Admin("admin", "123456", "系统管理员"));
-        tmp.addReader(Reader("2023001", "123456", "张三", "男", "13800000000", 5));
-        tmp.addReader(Reader("2023002", "123456", "李四", "女", "13900000000", 5));
+        tmp.addStudent(Student("2023001", "123456", "张三", "计算机科学与技术学院", 5));
+        tmp.addStudent(Student("2023002", "123456", "李四", "计算机科学与技术学院", 5));
+        tmp.addTeacher(Teacher("T1001", "123456", "王老师", "计算机科学与技术学院", 10));
         tmp.save();
     }
 
@@ -68,6 +69,8 @@ void Library::load() {
     users.load();
     books.load();
     records.load();
+    users.reconcileBorrowedCounts(records);
+    books.reconcileAvailability(records);
 }
 
 // 保存全部数据：依次调用三个组合成员的 save()

@@ -3,6 +3,7 @@
 
 #include <string>
 #include <vector>
+#include <iosfwd>
 
 // ============================================================
 // 实验二：文件工具模块
@@ -18,6 +19,10 @@ bool fileExists(const std::string& path);
 
 // 按分隔符拆分字符串（如把 "a,b,c" 拆成 {"a","b","c"}）
 std::vector<std::string> split(const std::string& s, char delim);
+
+// 解析/写入一条 CSV 记录，支持带引号字段、逗号和双引号转义。
+bool parseCSVLine(const std::string& line, std::vector<std::string>& fields);
+void writeCSVRow(std::ostream& out, const std::vector<std::string>& fields);
 
 // 去除字符串首尾的空白字符（空格、制表符、换行等）
 std::string trim(const std::string& s);
