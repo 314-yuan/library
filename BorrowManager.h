@@ -39,6 +39,7 @@ public:
     const std::string& getUsername() const { return username; }
     int getBookId() const { return bookId; }
     const std::string& getBookTitle() const { return bookTitle; }
+    const std::string& getBookType() const { return bookType; }
     const std::string& getBorrowDate() const { return borrowDate; }
     const std::string& getDueDate() const { return dueDate; }
     const std::string& getReturnDate() const { return returnDate; }

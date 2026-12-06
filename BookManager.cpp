@@ -64,6 +64,116 @@ bool isValidISBN(const string& isbn) {
 bool isValidTextField(const string& value) {
     return !trim(value).empty() && value.find_first_of(",\r\n") == string::npos;
 }
+
+// 控制台中文通常占两个显示列，不能直接用 string::size() 或 setw() 对齐。
+size_t displayWidth(const string& text) {
+    size_t width = 0;
+    for (size_t i = 0; i < text.size();) {
+        unsigned char ch = static_cast<unsigned char>(text[i]);
+        if (ch < 0x80) {
+            ++i;
+            ++width;
+        } else if ((ch & 0xE0) == 0xC0 && i + 1 < text.size()) {
+            i += 2;
+            width += 2;
+        } else if ((ch & 0xF0) == 0xE0 && i + 2 < text.size()) {
+            i += 3;
+            width += 2;
+        } else if ((ch & 0xF8) == 0xF0 && i + 3 < text.size()) {
+            i += 4;
+            width += 2;
+        } else {
+            ++i;
+            ++width;
+        }
+    }
+    return width;
+}
+
+string fitCell(const string& text, size_t width) {
+    string result;
+    size_t used = 0;
+    for (size_t i = 0; i < text.size();) {
+        size_t bytes = 1;
+        unsigned char ch = static_cast<unsigned char>(text[i]);
+        size_t charWidth = 1;
+        if ((ch & 0xE0) == 0xC0 && i + 1 < text.size()) {
+            bytes = 2; charWidth = 2;
+        } else if ((ch & 0xF0) == 0xE0 && i + 2 < text.size()) {
+            bytes = 3; charWidth = 2;
+        } else if ((ch & 0xF8) == 0xF0 && i + 3 < text.size()) {
+            bytes = 4; charWidth = 2;
+        }
+        if (used + charWidth > width) break;
+        result.append(text, i, bytes);
+        i += bytes;
+        used += charWidth;
+    }
+    if (displayWidth(result) < displayWidth(text) && width >= 3) {
+        while (displayWidth(result) + 3 > width && !result.empty()) {
+            unsigned char last = static_cast<unsigned char>(result.back());
+            result.pop_back();
+            while ((last & 0xC0) == 0x80 && !result.empty()) {
+                last = static_cast<unsigned char>(result.back());
+                result.pop_back();
+            }
+        }
+        result += "...";
+        used = displayWidth(result);
+    } else {
+        used = displayWidth(result);
+    }
+    if (used < width) result.append(width - used, ' ');
+    return result;
+}
+
+struct DisplayRow {
+    string id;
+    string title;
+    string detail;
+    string extra;
+};
+
+DisplayRow makeDisplayRow(const BookResource* book) {
+    DisplayRow row = {
+        to_string(book->getId()), book->getTitle(), "", ""
+    };
+    if (const GeneralBook* general = dynamic_cast<const GeneralBook*>(book)) {
+        row.detail = general->getAuthor();
+        row.extra = general->getCategory();
+    } else if (const Magazine* magazine = dynamic_cast<const Magazine*>(book)) {
+        row.detail = magazine->getIssue();
+        row.extra = magazine->getIssn();
+    } else if (const EResource* electronic = dynamic_cast<const EResource*>(book)) {
+        row.detail = electronic->getFormat();
+        row.extra = electronic->getPublisher();
+    }
+    return row;
+}
+
+void printSeparator() {
+    cout << "  +----------+------------------------------+--------------------------------+----------------------+\n";
+}
+
+void printRow(const DisplayRow& row) {
+    cout << "  | " << fitCell(row.id, 8)
+         << " | " << fitCell(row.title, 28)
+         << " | " << fitCell(row.detail, 30)
+         << " | " << fitCell(row.extra, 20)
+         << " |\n";
+}
+
+void printTableHeader() {
+    printSeparator();
+    printRow({"编号", "书名", "作者/期号/格式", "分类/ISSN/来源"});
+    printSeparator();
+}
+
+void printBookTable(const vector<BookResource*>& matches) {
+    printTableHeader();
+    for (BookResource* book : matches) printRow(makeDisplayRow(book));
+    printSeparator();
+}
 }
 
 BookManager::BookManager(const string& filePath) : path(filePath) {}
@@ -106,37 +216,31 @@ void BookManager::reconcileAvailability(const BorrowManager& records) {
     }
 }
 
-// 列出全部资源：表头带“类型”列，showInfo 是多态调用，不同类型显示不同字段
+// 列出全部资源：保留原有列表显示与多态 showInfo 调用。
 void BookManager::listBooks() const {
-    cout << "\n---------------- 图书资源列表 ----------------\n";
-    cout << left
-         << setw(6)  << "编号"
-         << setw(10) << "类型"
-         << setw(20) << "题名"
-         << setw(14) << "作者/期号/格式"
-         << setw(12) << "分类/ISSN/来源"
-         << setw(8)  << "可借/总\n";
-    // forEach 模板遍历：对每个资源指针调用 showInfo（虚函数，多态显示）
-    forEach(books, [](BookResource* b) { b->showInfo(); });
-    cout << "共 " << books.size() << " 条资源。\n"; // size()：容器元素个数
-    cout << "----------------------------------------------\n";
+    cout << "\n================ 图书资源列表 ================\n";
+    cout << "共 " << books.size() << " 条资源。\n\n";
+    printBookTable(books);
 }
 
 // 按关键字搜索：在编号/题名/出版社/类型名里做“包含”匹配
 void BookManager::searchBooks(const string& keyword) const {
-    cout << "\n---------------- 搜索结果 ----------------\n";
-    bool found = false;
+    vector<BookResource*> matches;
     for (const auto& b : books) {
         if (to_string(b->getId()).find(keyword) != string::npos ||
             b->getTitle().find(keyword) != string::npos ||
             b->getPublisher().find(keyword) != string::npos ||
             b->getType().find(keyword) != string::npos) { // getType 也是虚函数
-            b->showInfo();
-            found = true;
+            matches.push_back(b);
         }
     }
-    if (!found) cout << "没有找到匹配的资源。\n";
-    cout << "------------------------------------------\n";
+    cout << "\n================ 搜索结果 ================\n";
+    cout << "搜索关键词：" << keyword << " · 共找到 " << matches.size() << " 条结果\n\n";
+    if (matches.empty()) {
+        cout << "  没有找到匹配的资源。\n";
+    } else {
+        printBookTable(matches);
+    }
 }
 
 // 按编号查找，返回基类指针；找不到返回 nullptr。

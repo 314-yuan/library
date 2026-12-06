@@ -10,8 +10,102 @@
 #include "TemplateUtil.h"  // 实验五：通用模板函数 findValue
 #include <iostream>
 #include <iomanip>
+#include <vector>
 
 using namespace std;
+
+namespace {
+size_t terminalWidth(const string& text) {
+    size_t width = 0;
+    for (size_t i = 0; i < text.size();) {
+        unsigned char ch = static_cast<unsigned char>(text[i]);
+        if (ch < 0x80) {
+            ++i;
+            ++width;
+        } else if ((ch & 0xE0) == 0xC0 && i + 1 < text.size()) {
+            i += 2;
+            width += 2;
+        } else if ((ch & 0xF0) == 0xE0 && i + 2 < text.size()) {
+            i += 3;
+            width += 2;
+        } else if ((ch & 0xF8) == 0xF0 && i + 3 < text.size()) {
+            i += 4;
+            width += 2;
+        } else {
+            ++i;
+            ++width;
+        }
+    }
+    return width;
+}
+
+string fitColumn(const string& text, size_t width) {
+    string result;
+    size_t used = 0;
+    for (size_t i = 0; i < text.size();) {
+        size_t bytes = 1;
+        size_t charWidth = 1;
+        unsigned char ch = static_cast<unsigned char>(text[i]);
+        if ((ch & 0xE0) == 0xC0 && i + 1 < text.size()) {
+            bytes = 2; charWidth = 2;
+        } else if ((ch & 0xF0) == 0xE0 && i + 2 < text.size()) {
+            bytes = 3; charWidth = 2;
+        } else if ((ch & 0xF8) == 0xF0 && i + 3 < text.size()) {
+            bytes = 4; charWidth = 2;
+        }
+        if (used + charWidth > width) break;
+        result.append(text, i, bytes);
+        i += bytes;
+        used += charWidth;
+    }
+    if (terminalWidth(result) < terminalWidth(text) && width >= 3) {
+        while (terminalWidth(result) + 3 > width && !result.empty()) {
+            unsigned char ch = static_cast<unsigned char>(result.back());
+            result.pop_back();
+            while ((ch & 0xC0) == 0x80 && !result.empty()) {
+                ch = static_cast<unsigned char>(result.back());
+                result.pop_back();
+            }
+        }
+        result += "...";
+        used = terminalWidth(result);
+    } else {
+        used = terminalWidth(result);
+    }
+    if (used < width) result.append(width - used, ' ');
+    return result;
+}
+
+void printTableBorder(const vector<size_t>& widths) {
+    cout << "  +";
+    for (size_t width : widths) cout << string(width + 2, '-') << "+";
+    cout << "\n";
+}
+
+void printTableRow(const vector<string>& cells, const vector<size_t>& widths) {
+    cout << "  |";
+    for (size_t i = 0; i < widths.size(); ++i) {
+        cout << " " << fitColumn(i < cells.size() ? cells[i] : "", widths[i])
+             << " |";
+    }
+    cout << "\n";
+}
+
+void printRecordTableHeader() {
+    const vector<size_t> widths = {12, 8, 24, 12, 12, 12, 12};
+    printTableBorder(widths);
+    printTableRow({"用户名", "编号", "题名", "类型", "借阅日期", "应还日期", "归还日期"}, widths);
+    printTableBorder(widths);
+}
+
+void printRecordTableRow(const BorrowRecord& record) {
+    const vector<size_t> widths = {12, 8, 24, 12, 12, 12, 12};
+    printTableRow({record.getUsername(), to_string(record.getBookId()),
+                   record.getBookTitle(), record.getBookType(),
+                   record.getBorrowDate(), record.getDueDate(),
+                   record.getReturnDate().empty() ? "未还" : record.getReturnDate()}, widths);
+}
+}
 
 // ==================== BorrowRecord ====================
 
@@ -28,14 +122,7 @@ vector<string> BorrowRecord::toCSV() const {
 }
 
 void BorrowRecord::printInfo() const {
-    cout << left
-         << setw(10) << username
-         << setw(6)  << bookId
-         << setw(20) << bookTitle
-         << setw(10) << bookType
-         << setw(12) << borrowDate
-         << setw(12) << dueDate
-         << setw(12) << (returnDate.empty() ? "未还" : returnDate) << "\n";
+    printRecordTableRow(*this);
 }
 
 // ==================== BorrowManager ====================
@@ -155,15 +242,8 @@ bool BorrowManager::renew(Reader* reader, int bookId) {
 }
 
 void BorrowManager::listUserRecords(const string& username) const {
-    cout << "\n---------------- 我的借阅记录 ----------------\n";
-    cout << left
-         << setw(10) << "用户名"
-         << setw(6)  << "编号"
-         << setw(20) << "题名"
-         << setw(10) << "类型"
-         << setw(12) << "借阅日期"
-         << setw(12) << "应还日期"
-         << setw(12) << "归还日期\n";
+    cout << "\n================ 我的借阅记录 ================\n";
+    printRecordTableHeader();
     bool found = false;
     for (const auto& r : records) {
         if (r.getUsername() == username) {
@@ -172,51 +252,37 @@ void BorrowManager::listUserRecords(const string& username) const {
         }
     }
     if (!found) cout << "暂无借阅记录。\n";
-    cout << "---------------------------------------------\n";
+    printTableBorder({12, 8, 24, 12, 12, 12, 12});
 }
 
 void BorrowManager::listAllRecords() const {
-    cout << "\n---------------- 全部借阅记录 ----------------\n";
-    cout << left
-         << setw(10) << "用户名"
-         << setw(6)  << "编号"
-         << setw(20) << "题名"
-         << setw(10) << "类型"
-         << setw(12) << "借阅日期"
-         << setw(12) << "应还日期"
-         << setw(12) << "归还日期\n";
+    cout << "\n================ 全部借阅记录 ================\n";
+    printRecordTableHeader();
     if (records.empty()) cout << "暂无借阅记录。\n";
     for (const auto& r : records) r.printInfo();
-    cout << "---------------------------------------------\n";
+    printTableBorder({12, 8, 24, 12, 12, 12, 12});
 }
 
 void BorrowManager::listOverdue() const {
     string today = getToday();
-    cout << "\n---------------- 逾期记录 ----------------\n";
-    cout << left
-         << setw(10) << "用户名"
-         << setw(6)  << "编号"
-         << setw(20) << "题名"
-         << setw(12) << "应还日期"
-         << setw(8)  << "逾期天数"
-         << setw(8)  << "罚款\n";
+    cout << "\n================ 逾期记录 ================\n";
+    const vector<size_t> widths = {12, 8, 24, 12, 12, 10};
+    printTableBorder(widths);
+    printTableRow({"用户名", "编号", "题名", "应还日期", "逾期天数", "罚款"}, widths);
+    printTableBorder(widths);
     bool found = false;
     for (const auto& r : records) {
         if (!r.isReturned()) {
             int days = daysBetween(r.getDueDate(), today);
             if (days > 0) {
                 double fine = days * FINE_PER_DAY;
-                cout << left
-                     << setw(10) << r.getUsername()
-                     << setw(6)  << r.getBookId()
-                     << setw(20) << r.getBookTitle()
-                     << setw(12) << r.getDueDate()
-                     << setw(8)  << days
-                     << setw(8)  << fine << "\n";
+                printTableRow({r.getUsername(), to_string(r.getBookId()),
+                               r.getBookTitle(), r.getDueDate(),
+                               to_string(days), to_string(fine)}, widths);
                 found = true;
             }
         }
     }
     if (!found) cout << "当前没有逾期记录。\n";
-    cout << "------------------------------------------\n";
+    printTableBorder(widths);
 }
